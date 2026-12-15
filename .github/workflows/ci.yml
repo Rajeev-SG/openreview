@@ -8,11 +8,39 @@ on:
       - openrouter-vercel
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif ! changed=$(git diff --name-only "$BASE" HEAD); then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif [ -z "$changed" ] || printf '%s\n' "$changed" | awk '
+            /^docs\// { next }
+            /\.md$/ && $0 !~ /^(src|app|lib|scripts|tests?|functions|packages|workers?|cmd|internal|components)\// { next }
+            { code=1 }
+            END { exit code ? 0 : 1 }
+          '; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
   verify:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: verify
     runs-on: ubuntu-latest
     steps:
